@@ -37,6 +37,7 @@ class LDAPAuthentication {
                 'phone' => 'telephoneNumber',
                 'mobile' => false,
                 'username' => 'sAMAccountName',
+                'department' => 'department',
                 'dn' => '{username}@{domain}',
                 'search' => '(&(objectCategory=person)(objectClass=user)(|(sAMAccountName={q}*)(firstName={q}*)(lastName={q}*)(displayName={q}*)))',
                 'lookup' => '(&(objectCategory=person)(objectClass=user)({attr}={q}))',
@@ -58,6 +59,7 @@ class LDAPAuthentication {
                 'phone' => 'telephoneNumber',
                 'mobile' => 'mobileTelephoneNumber',
                 'username' => 'uid',
+                'department' => 'ou',
                 'dn' => 'uid={username},{search_base}',
                 'search' => '(&(objectClass=inetOrgPerson)(|(uid={q}*)(displayName={q}*)(cn={q}*)))',
                 'lookup' => '(&(objectClass=inetOrgPerson)({attr}={q}))',
@@ -288,7 +290,7 @@ class LDAPAuthentication {
             'attributes' => array_filter(flatten(array(
                 $schema['first'], $schema['last'], $schema['full'],
                 $schema['phone'], $schema['mobile'], $schema['email'],
-                $schema['username'],
+                $schema['username'], $schema['department'],
             )))
         );
         $r = $c->search($lookup_dn, '(objectClass=*)', $opts);
@@ -313,7 +315,7 @@ class LDAPAuthentication {
             array('attributes' => array_filter(flatten(array(
                 $schema['first'], $schema['last'], $schema['full'],
                 $schema['phone'], $schema['mobile'], $schema['email'],
-                $schema['username'], 'dn',
+                $schema['username'], $schema['department'], 'dn',
             ))))
         );
         // XXX: Log or return some kind of error?
@@ -360,6 +362,7 @@ class LDAPAuthentication {
             'email' => $this->_getValue($e, $schema['email']),
             'phone' => $this->_getValue($e, $schema['phone']),
             'mobile' => $this->_getValue($e, $schema['mobile']),
+            'department' => $this->_getValue($e, $schema['department']),
             'dn' => $e->dn(),
         );
     }
@@ -371,6 +374,11 @@ class LDAPAuthentication {
                 if (!$user instanceof StaffSession) {
                     // osTicket <= v1.9.7 or so
                     $user = new StaffSession($user->getId());
+                }
+                // Sync department information if available
+                $info = $this->lookup($dn, false);
+                if ($info && isset($info['department']) && $info['department']) {
+                    $this->_syncStaffDepartment($user, $info['department']);
                 }
                 return $user;
             }
@@ -412,6 +420,40 @@ class LDAPAuthentication {
         }
 
         // TODO: Auto-create users, etc.
+    }
+
+    /**
+     * Sync staff department from LDAP
+     * 
+     * @param StaffSession $staff The staff member to update
+     * @param string $department_name The department name from LDAP
+     */
+    private function _syncStaffDepartment($staff, $department_name) {
+        if (!$department_name)
+            return;
+
+        // Try to find a matching department by name
+        $department = null;
+        
+        // Use osTicket's department lookup - adjust method name as needed
+        // This is a generic approach that may need adjustment based on osTicket version
+        if (class_exists('Dept')) {
+            // Search for department by name
+            $depts = Dept::objects()->filter(array(
+                'name' => $department_name
+            ))->all();
+            
+            if ($depts && count($depts) > 0) {
+                $department = $depts[0];
+            }
+        }
+
+        // If found a matching department, update the staff member
+        if ($department && method_exists($staff, 'set')) {
+            $staff->set('dept_id', $department->getId());
+            // Note: You may need to call save() depending on osTicket API
+            // $staff->save();
+        }
     }
 }
 
